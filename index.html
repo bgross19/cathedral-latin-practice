@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cathedral Latin I — Interactive Practice (LLPSI Capitula I–IX)</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Header & Stats -->
+    <header class="top-header">
+      <div>
+        <p class="brand-eyebrow">Cathedral High School • Latin I (LLPSI Capitula I–IX)</p>
+        <h1 class="brand-title">Lūdus Latīnus: Morphology &amp; Case Drill</h1>
+        <p class="brand-sub">Instant feedback on Declensions I–III, Present Verbs (Active, Passive, Imperative), and the Seven Cases.</p>
+      </div>
+      <div class="stats-bar">
+        <div class="name-wrap">
+          <label for="studentName">Name:</label>
+          <input id="studentName" type="text" placeholder="Your full name" autocomplete="name" />
+        </div>
+        <div class="stat-pill">
+          <span class="stat-val" id="statChecked">0</span>
+          <span class="stat-lbl">Checked</span>
+        </div>
+        <div class="stat-pill">
+          <span class="stat-val" id="statAccuracy">—</span>
+          <span class="stat-lbl">Accuracy</span>
+        </div>
+        <div class="stat-pill">
+          <span class="stat-val" id="statStreak">0</span>
+          <span class="stat-lbl">Streak</span>
+        </div>
+        <button type="button" class="btn btn-gold" id="openReportBtn">Progress Report</button>
+      </div>
+    </header>
+
+    <!-- Mode Tabs & Macron Tools -->
+    <div class="controls-row">
+      <div class="mode-tabs" role="tablist" aria-label="Practice Modes">
+        <button type="button" class="tab-btn active" data-mode="declension">Declension Charts</button>
+        <button type="button" class="tab-btn" data-mode="conjugation">Conjugation Charts</button>
+        <button type="button" class="tab-btn" data-mode="quickfire">Quick-Fire Forms</button>
+        <button type="button" class="tab-btn" data-mode="cases">The Seven Cases</button>
+      </div>
+      <div class="macron-controls">
+        <div class="macron-bar" aria-label="Insert macron">
+          <span>Macrons:</span>
+          <button type="button" class="macron-btn" data-char="ā">ā</button>
+          <button type="button" class="macron-btn" data-char="ē">ē</button>
+          <button type="button" class="macron-btn" data-char="ī">ī</button>
+          <button type="button" class="macron-btn" data-char="ō">ō</button>
+          <button type="button" class="macron-btn" data-char="ū">ū</button>
+        </div>
+        <label class="strict-toggle">
+          <input type="checkbox" id="strictMacrons" />
+          <span>Strict Macrons</span>
+        </label>
+      </div>
+    </div>
+
+    <!-- Main Drill Area -->
+    <main class="drill-card">
+      <div class="filter-row" id="filterRow"></div>
+      <div id="drillStage"></div>
+      <div class="feedback-banner" id="feedbackBanner" aria-live="polite"></div>
+      <div class="action-bar" id="actionBar"></div>
+    </main>
+  </div>
+
+  <!-- Option 1: Progress Report / Receipt Modal -->
+  <div class="modal-backdrop" id="reportModal" role="dialog" aria-modal="true" aria-labelledby="reportModalTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="reportModalTitle">Student Progress Receipt</h2>
+        <button type="button" class="btn" id="closeReportBtn">Close</button>
+      </div>
+      <div class="receipt-summary" id="receiptSummary"></div>
+      <div class="btn-group" style="justify-content: space-between; margin-top: 10px;">
+        <div class="btn-group">
+          <button type="button" class="btn btn-primary" id="copyReportBtn">Copy Report for Canvas</button>
+          <button type="button" class="btn" id="resetStatsBtn">Reset Session</button>
+        </div>
+        <span id="copyConfirm" style="font-size:0.84rem; color:#1B5E20; font-weight:700; align-self:center;"></span>
+      </div>
+    </div>
+  </div>
+
+  <script src="data.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
