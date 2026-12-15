@@ -2,7 +2,8 @@
   "use strict";
 
   const D = window.LATIN_DATA;
-  const STORAGE_KEY = "cathedral_latin1_practice_v1";
+  const STORAGE_KEY = "cathedral_latin1_practice_v2";
+  const LEGACY_STORAGE_KEY = "cathedral_latin1_practice_v1";
 
   const FILTERS_BY_MODE = {
     declension: [
@@ -28,12 +29,25 @@
     cases: [
       { id: "all", label: "All Seven Cases + Locative" },
     ],
+    context: [
+      { id: "ctx-noun", label: "Nouns in Context" },
+      { id: "ctx-verb", label: "Verbs in Context" },
+      { id: "ctx-trap", label: "Neuter -a & Preposition Traps" },
+    ],
+    vocab: [
+      { id: "v-verbs", label: "Core Verbs & Cap. IX Vocab" },
+      { id: "v-passive", label: "Passive Voice & Agent (ā/ab)" },
+      { id: "v-syntax", label: "Dative, Prepositions & Negation" },
+      { id: "v-inf", label: "Finite Verbs vs. Infinitives" },
+    ],
   };
 
   function defaultProgress() {
     return {
       studentName: "",
       strictMacrons: false,
+      activeMissionId: "",
+      missionProgress: {},
       totalAttempts: 0,
       totalCorrect: 0,
       chartsCompleted: 0,
@@ -44,20 +58,34 @@
         "Conjugations (Pres. Act.)": { attempts: 0, correct: 0 },
         "Quick-Fire Forms": { attempts: 0, correct: 0 },
         "The Seven Cases": { attempts: 0, correct: 0 },
+        "Grammar in Context": { attempts: 0, correct: 0 },
+        "Core Vocab & Clauses": { attempts: 0, correct: 0 },
       },
       missedLog: [],
     };
   }
 
   function loadProgress() {
+    const def = defaultProgress();
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
-      if (!raw) return defaultProgress();
-      const parsed = JSON.parse(raw);
-      return Object.assign(defaultProgress(), parsed);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        const merged = Object.assign({}, def, parsed);
+        merged.byCategory = Object.assign({}, def.byCategory, parsed.byCategory || {});
+        merged.missionProgress = Object.assign({}, parsed.missionProgress || {});
+        return merged;
+      }
+      const legacyRaw = localStorage.getItem(LEGACY_STORAGE_KEY);
+      if (legacyRaw) {
+        const legacy = JSON.parse(legacyRaw);
+        def.studentName = legacy.studentName || "";
+        def.strictMacrons = Boolean(legacy.strictMacrons);
+      }
     } catch (_e) {
-      return defaultProgress();
+      // ignore storage errors in restricted iframes
     }
+    return def;
   }
 
   function saveProgress() {
@@ -75,9 +103,12 @@
       conjugation: new Set(["1", "2", "3", "4", "irreg"]),
       quickfire: new Set(["noun", "active", "passive", "imperative"]),
       cases: new Set(["all"]),
+      context: new Set(["ctx-noun", "ctx-verb", "ctx-trap"]),
+      vocab: new Set(["v-verbs", "v-passive", "v-syntax", "v-inf"]),
     },
     currentPrompt: null,
     checkedCurrent: false,
+    revealedCurrent: false,
     lastFocusedInput: null,
     progress: loadProgress(),
   };
@@ -104,6 +135,124 @@
     const acc = p.totalAttempts > 0 ? Math.round((p.totalCorrect / p.totalAttempts) * 100) + "%" : "—";
     document.getElementById("statAccuracy").textContent = acc;
     document.getElementById("statStreak").textContent = String(p.streak);
+  }
+
+  function getActiveMission() {
+    return D.getMissionById(state.progress.activeMissionId);
+  }
+
+  function getMissionGoalCount(missionId, goalId) {
+    const mp = state.progress.missionProgress[missionId];
+    return mp && typeof mp[goalId] === "number" ? mp[goalId] : 0;
+  }
+
+  function isMissionComplete(mission) {
+    if (!mission) return false;
+    return mission.goals.every((g) => getMissionGoalCount(mission.id, g.id) >= g.target);
+  }
+
+  function recordMissionCredit(mode, itemFilterTokens) {
+    const mission = getActiveMission();
+    if (!mission) return;
+    if (!state.progress.missionProgress[mission.id]) {
+      state.progress.missionProgress[mission.id] = {};
+    }
+    const mp = state.progress.missionProgress[mission.id];
+    const tokens = Array.isArray(itemFilterTokens) ? itemFilterTokens : [itemFilterTokens];
+
+    mission.goals.forEach((g) => {
+      if (g.mode !== mode) return;
+      const matchesFilter = g.filters.includes("all") || tokens.some((t) => g.filters.includes(t));
+      if (!matchesFilter) return;
+      const cur = mp[g.id] || 0;
+      if (cur < g.target) {
+        mp[g.id] = cur + 1;
+      }
+    });
+    saveProgress();
+    renderMissionBar();
+  }
+
+  function applyModeAndFilters(mode, filterList) {
+    state.mode = mode;
+    if (Array.isArray(filterList) && filterList.length) {
+      state.filters[mode] = new Set(filterList);
+    }
+    document.querySelectorAll(".tab-btn").forEach((btn) => {
+      btn.classList.toggle("active", btn.getAttribute("data-mode") === mode);
+    });
+    renderFilters();
+    renderMissionBar();
+    nextPrompt();
+  }
+
+  function activateMission(idOrCode, jumpToGoal) {
+    const mission = D.getMissionById(idOrCode);
+    if (!mission) {
+      state.progress.activeMissionId = "";
+      saveProgress();
+      renderMissionBar();
+      return false;
+    }
+    state.progress.activeMissionId = mission.id;
+    saveProgress();
+    renderMissionBar();
+    if (jumpToGoal) {
+      const nextGoal = mission.goals.find((g) => getMissionGoalCount(mission.id, g.id) < g.target) || mission.goals[0];
+      if (nextGoal) applyModeAndFilters(nextGoal.mode, nextGoal.filters);
+    }
+    return true;
+  }
+
+  function renderMissionBar() {
+    const bar = document.getElementById("missionBar");
+    const badge = document.getElementById("missionBadge");
+    const heading = document.getElementById("missionHeading");
+    const sub = document.getElementById("missionSub");
+    const checklist = document.getElementById("missionChecklist");
+    const select = document.getElementById("missionSelect");
+    const codeInput = document.getElementById("missionCodeInput");
+
+    const mission = getActiveMission();
+    select.value = mission ? mission.id : "";
+    if (mission) codeInput.value = mission.code;
+
+    if (!mission) {
+      bar.classList.remove("is-complete");
+      badge.textContent = "Free Practice";
+      heading.textContent = "Select your email Mission Code (e.g., T3-D1) or practice freely";
+      sub.textContent = "";
+      checklist.innerHTML = "";
+      return;
+    }
+
+    const doneAll = isMissionComplete(mission);
+    bar.classList.toggle("is-complete", doneAll);
+    badge.textContent = doneAll ? `${mission.code} • COMPLETE ✓` : `Mission ${mission.code}`;
+    heading.textContent = mission.title;
+    sub.textContent = doneAll
+      ? "All mission targets completed! Click Progress Report → Copy Report for Canvas to submit."
+      : mission.subtitle + " (Click any goal pill below to jump straight to that drill.)";
+
+    checklist.innerHTML = mission.goals
+      .map((g) => {
+        const cur = Math.min(getMissionGoalCount(mission.id, g.id), g.target);
+        const done = cur >= g.target;
+        const isCurrentMode = state.mode === g.mode;
+        return `<button type="button" class="goal-pill ${done ? "done" : ""} ${isCurrentMode ? "active-goal" : ""}" data-goal-id="${escHtml(g.id)}">
+          <span>${done ? "✓" : "•"} ${escHtml(g.label)}</span>
+          <span class="goal-count">${cur}/${g.target}</span>
+        </button>`;
+      })
+      .join("");
+
+    checklist.querySelectorAll(".goal-pill").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const gid = btn.getAttribute("data-goal-id");
+        const goal = mission.goals.find((x) => x.id === gid);
+        if (goal) applyModeAndFilters(goal.mode, goal.filters);
+      });
+    });
   }
 
   function recordOutcome(category, isCorrect, missLabel) {
@@ -243,7 +392,6 @@
       };
     }
 
-    // imperative
     const pool = D.VERBS.filter((v) => v.conj !== "irreg");
     const verb = pickRandom(pool);
     const imp = D.getImperative(verb);
@@ -267,6 +415,24 @@
     return { kind: "cases", q, answered: false };
   }
 
+  function buildContextPrompt() {
+    const allowed = state.filters.context;
+    let pool = D.CONTEXT_ITEMS.filter((item) => item.tags.some((t) => allowed.has(t)));
+    if (!pool.length) pool = D.CONTEXT_ITEMS;
+    const prevId = state.currentPrompt && state.currentPrompt.kind === "context" ? state.currentPrompt.item.id : null;
+    const item = pickRandom(pool, prevId);
+    return { kind: "context", item };
+  }
+
+  function buildVocabPrompt() {
+    const allowed = state.filters.vocab;
+    let pool = D.VOCAB_CLAUSE_ITEMS.filter((q) => allowed.has(q.category));
+    if (!pool.length) pool = D.VOCAB_CLAUSE_ITEMS;
+    const prevId = state.currentPrompt && state.currentPrompt.kind === "vocab" ? state.currentPrompt.q.id : null;
+    const q = pickRandom(pool, prevId);
+    return { kind: "vocab", q, answered: false };
+  }
+
   function bindInputTracking() {
     document.querySelectorAll(".cell-input").forEach((inp) => {
       inp.addEventListener("focus", () => {
@@ -282,9 +448,16 @@
     });
   }
 
+  function renderSelectOptions(options) {
+    return ['<option value="">— Choose —</option>']
+      .concat(options.map((opt) => `<option value="${escHtml(opt)}">${escHtml(opt)}</option>`))
+      .join("");
+  }
+
   function renderStage() {
     clearFeedback();
     state.checkedCurrent = false;
+    state.revealedCurrent = false;
     state.lastFocusedInput = null;
     const stage = document.getElementById("drillStage");
     const actionBar = document.getElementById("actionBar");
@@ -305,7 +478,7 @@
             <p class="prompt-meta">${escHtml(n.label)}</p>
             <p class="prompt-word">${escHtml(n.nomSg)}, ${escHtml(n.genSg)} (${escHtml(n.gender)}) <span class="prompt-gloss">— ${escHtml(n.gloss)}</span></p>
           </div>
-          <span style="font-size:0.82rem; color:var(--muted);">Decline all 10 forms</span>
+          <span style="font-size:0.82rem; color:var(--muted);">Decline all 10 forms (≥8/10 for Mission credit)</span>
         </div>
         <table class="grid-table">
           <thead><tr><th>Case</th><th>Singular</th><th>Plural</th></tr></thead>
@@ -349,7 +522,7 @@
             <p class="prompt-meta">${escHtml(v.label)} • Present Active Indicative</p>
             <p class="prompt-word">${escHtml(v.firstPP)}, ${escHtml(v.inf)} <span class="prompt-gloss">— ${escHtml(v.gloss)}</span></p>
           </div>
-          <span style="font-size:0.82rem; color:var(--muted);">Conjugate all 6 forms</span>
+          <span style="font-size:0.82rem; color:var(--muted);">Conjugate all 6 forms (≥5/6 for Mission credit)</span>
         </div>
         <table class="grid-table">
           <thead><tr><th>Person</th><th>Singular</th><th>Plural</th></tr></thead>
@@ -407,9 +580,94 @@
 
       document.getElementById("checkBtn").addEventListener("click", checkQuickFire);
       document.getElementById("keyBtn").addEventListener("click", () => {
+        state.revealedCurrent = true;
         qf.value = p.expected;
         showFeedback("info", p.explain);
       });
+      document.getElementById("nextBtn").addEventListener("click", nextPrompt);
+      return;
+    }
+
+    if (p.kind === "context") {
+      const item = p.item;
+      const isNoun = item.kind === "noun";
+      const col1Label = isNoun ? "1. Declension (1st–3rd)" : "1. Conjugation (1st–4th / Irreg.)";
+      const col2Label = isNoun ? "2. Case & Number" : "2. Person, Number & Voice";
+      const col3Label = isNoun ? "3. Grammatical Function" : "3. Exact English Translation";
+      const col1Opts = isNoun ? D.CONTEXT_DECL_OPTIONS : D.CONTEXT_CONJ_OPTIONS;
+      const col2Opts = isNoun ? D.CONTEXT_CASE_NUM_OPTIONS : D.CONTEXT_PNV_OPTIONS;
+      const col3Opts = isNoun ? D.CONTEXT_FUNC_OPTIONS : item.meaningOptions;
+
+      stage.innerHTML = `
+        <div class="prompt-banner">
+          <div>
+            <p class="prompt-meta">Grammar in Context • ${isNoun ? "Highlighted Noun" : "Highlighted Verb"} (Cap. ${item.chapter})</p>
+            <p class="ctx-sentence">${item.sentenceHtml}</p>
+            <p style="margin:6px 0 0 0; font-size:0.84rem; color:var(--muted);">Dictionary entry: <strong>${escHtml(item.lemma)}</strong></p>
+          </div>
+        </div>
+        <div class="ctx-select-grid">
+          <div class="ctx-field">
+            <label for="ctxCol1">${escHtml(col1Label)}</label>
+            <select id="ctxCol1" class="ctx-select">${renderSelectOptions(col1Opts)}</select>
+          </div>
+          <div class="ctx-field">
+            <label for="ctxCol2">${escHtml(col2Label)}</label>
+            <select id="ctxCol2" class="ctx-select">${renderSelectOptions(col2Opts)}</select>
+          </div>
+          <div class="ctx-field">
+            <label for="ctxCol3">${escHtml(col3Label)}</label>
+            <select id="ctxCol3" class="ctx-select">${renderSelectOptions(col3Opts)}</select>
+          </div>
+        </div>`;
+
+      actionBar.innerHTML = `
+        <div class="btn-group">
+          <button type="button" class="btn btn-primary" id="checkBtn">Check Parsing (All 3)</button>
+          <button type="button" class="btn" id="keyBtn">Show Answer</button>
+        </div>
+        <button type="button" class="btn" id="nextBtn">Next Context Item →</button>`;
+
+      document.getElementById("checkBtn").addEventListener("click", checkContextItem);
+      document.getElementById("keyBtn").addEventListener("click", showContextKey);
+      document.getElementById("nextBtn").addEventListener("click", nextPrompt);
+      return;
+    }
+
+    if (p.kind === "vocab") {
+      const q = p.q;
+      stage.innerHTML = `
+        <div class="prompt-banner">
+          <div>
+            <p class="prompt-meta">Core Vocab &amp; Clauses • ${escHtml(q.badge)}</p>
+            <p class="prompt-word" style="font-size:1.12rem;">${escHtml(q.prompt)}</p>
+          </div>
+        </div>
+        <div class="mc-options">
+          ${q.options.map((opt, idx) => `<button type="button" class="mc-btn" data-idx="${idx}">${escHtml(opt)}</button>`).join("")}
+        </div>`;
+
+      actionBar.innerHTML = `
+        <span style="font-size:0.84rem; color:var(--muted);">Select the best answer for immediate feedback.</span>
+        <button type="button" class="btn btn-primary" id="nextBtn">Next Question →</button>`;
+
+      stage.querySelectorAll(".mc-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          if (p.answered) return;
+          p.answered = true;
+          const chosen = Number(btn.getAttribute("data-idx"));
+          const ok = chosen === q.correctIndex;
+          stage.querySelectorAll(".mc-btn").forEach((b, i) => {
+            b.disabled = true;
+            if (i === q.correctIndex) b.classList.add("is-correct");
+            else if (i === chosen && !ok) b.classList.add("is-wrong");
+          });
+          recordOutcome("Core Vocab & Clauses", ok, ok ? null : `${q.badge}: ${q.prompt.slice(0, 48)}…`);
+          if (ok) recordMissionCredit("vocab", q.category);
+          showFeedback(ok ? "ok" : "bad", `<strong>${ok ? "Optime!" : "Not quite."}</strong> ${escHtml(q.explanation)}`);
+        });
+      });
+
       document.getElementById("nextBtn").addEventListener("click", nextPrompt);
       return;
     }
@@ -443,6 +701,7 @@
           else if (i === chosen && !ok) b.classList.add("is-wrong");
         });
         recordOutcome("The Seven Cases", ok, ok ? null : `${q.caseName}: ${q.prompt.slice(0, 48)}…`);
+        if (ok) recordMissionCredit("cases", "all");
         showFeedback(ok ? "ok" : "bad", `<strong>${ok ? "Optime!" : "Not quite."}</strong> ${escHtml(q.explanation)}`);
       });
     });
@@ -489,22 +748,27 @@
     }
 
     if (!state.checkedCurrent) {
-      // Credit each correct cell once per chart check
       for (let k = 0; k < right; k += 1) recordOutcome("Declensions 1–3", true, null);
       state.progress.chartsCompleted += 1;
       saveProgress();
+      if (!state.revealedCurrent && right / total >= 0.8) {
+        recordMissionCredit("declension", p.noun.decl);
+      }
       state.checkedCurrent = true;
     }
 
     if (right === total) {
       showFeedback("ok", `<strong>Optime!</strong> 10 / 10 forms correct for <em>${escHtml(p.noun.nomSg)}</em>!`);
+    } else if (right >= 8) {
+      showFeedback("ok", `<strong>Bene! ${right} / 10 correct</strong> (counts toward Mission goal!). Check the blue corrections above, then click Next Noun.`);
     } else {
-      showFeedback("bad", `<strong>${right} / 10 correct.</strong> Check the blue corrections above, then try another noun!`);
+      showFeedback("bad", `<strong>${right} / 10 correct.</strong> Check the blue corrections above, then try another noun (need ≥8/10 for Mission credit)!`);
     }
   }
 
   function showDeclensionKey() {
     clearCellCorrections();
+    state.revealedCurrent = true;
     const p = state.currentPrompt;
     for (let i = 0; i < 5; i += 1) {
       const sgInp = document.querySelector(`[data-key="sg-${i}"]`);
@@ -535,18 +799,24 @@
       for (let k = 0; k < right; k += 1) recordOutcome("Conjugations (Pres. Act.)", true, null);
       state.progress.chartsCompleted += 1;
       saveProgress();
+      if (!state.revealedCurrent && right / total >= 0.8) {
+        recordMissionCredit("conjugation", p.verb.conj);
+      }
       state.checkedCurrent = true;
     }
 
     if (right === total) {
       showFeedback("ok", `<strong>Bene factum!</strong> 6 / 6 forms correct for <em>${escHtml(p.verb.firstPP)}, ${escHtml(p.verb.inf)}</em>!`);
+    } else if (right >= 5) {
+      showFeedback("ok", `<strong>Bene! ${right} / 6 correct</strong> (counts toward Mission goal!). Review the correction above and click Next Verb.`);
     } else {
-      showFeedback("bad", `<strong>${right} / 6 correct.</strong> Review the corrections above and click Next Verb.`);
+      showFeedback("bad", `<strong>${right} / 6 correct.</strong> Review the corrections above and click Next Verb (need ≥5/6 for Mission credit).`);
     }
   }
 
   function showConjugationKey() {
     clearCellCorrections();
+    state.revealedCurrent = true;
     const p = state.currentPrompt;
     for (let i = 0; i < 6; i += 1) {
       const inp = document.querySelector(`[data-key="${i}"]`);
@@ -579,15 +849,79 @@
     const ok = markCell(qf, p.expected, strict);
     if (!state.checkedCurrent) {
       recordOutcome("Quick-Fire Forms", ok, ok ? null : `${p.heading} → ${p.expected}`);
+      if (ok && !state.revealedCurrent) {
+        recordMissionCredit("quickfire", p.subKind);
+      }
       state.checkedCurrent = true;
     }
     showFeedback(ok ? "ok" : "bad", `<strong>${ok ? "Rectē!" : "Check again:"}</strong> ${p.explain}`);
+  }
+
+  function checkContextItem() {
+    const p = state.currentPrompt;
+    const item = p.item;
+    const c1 = document.getElementById("ctxCol1");
+    const c2 = document.getElementById("ctxCol2");
+    const c3 = document.getElementById("ctxCol3");
+
+    const exp1 = item.kind === "noun" ? item.decl : item.conj;
+    const exp2 = item.kind === "noun" ? item.caseNum : item.pnv;
+    const exp3 = item.kind === "noun" ? item.func : item.meaningOptions[item.correctMeaningIndex];
+
+    const ok1 = c1.value === exp1;
+    const ok2 = c2.value === exp2;
+    const ok3 = c3.value === exp3;
+    const allOk = ok1 && ok2 && ok3;
+
+    [
+      [c1, ok1],
+      [c2, ok2],
+      [c3, ok3],
+    ].forEach(([el, ok]) => {
+      el.classList.remove("is-correct", "is-wrong");
+      el.classList.add(ok ? "is-correct" : "is-wrong");
+    });
+
+    if (!state.checkedCurrent) {
+      recordOutcome("Grammar in Context", allOk, allOk ? null : `${item.lemma} → ${exp1} | ${exp2} | ${exp3}`);
+      if (allOk && !state.revealedCurrent) {
+        recordMissionCredit("context", item.tags);
+      }
+      state.checkedCurrent = true;
+    }
+
+    if (allOk) {
+      showFeedback("ok", `<strong>Optime!</strong> All 3 parts correct. ${escHtml(item.explanation)}`);
+    } else {
+      showFeedback(
+        "bad",
+        `<strong>Check corrections:</strong> ${escHtml(exp1)} • ${escHtml(exp2)} • ${escHtml(exp3)}. ${escHtml(item.explanation)}`
+      );
+    }
+  }
+
+  function showContextKey() {
+    state.revealedCurrent = true;
+    const item = state.currentPrompt.item;
+    const c1 = document.getElementById("ctxCol1");
+    const c2 = document.getElementById("ctxCol2");
+    const c3 = document.getElementById("ctxCol3");
+    c1.value = item.kind === "noun" ? item.decl : item.conj;
+    c2.value = item.kind === "noun" ? item.caseNum : item.pnv;
+    c3.value = item.kind === "noun" ? item.func : item.meaningOptions[item.correctMeaningIndex];
+    [c1, c2, c3].forEach((el) => {
+      el.classList.remove("is-wrong");
+      el.classList.add("is-correct");
+    });
+    showFeedback("info", `<strong>Key:</strong> ${escHtml(item.explanation)}`);
   }
 
   function nextPrompt() {
     if (state.mode === "declension") state.currentPrompt = buildDeclensionPrompt();
     else if (state.mode === "conjugation") state.currentPrompt = buildConjugationPrompt();
     else if (state.mode === "quickfire") state.currentPrompt = buildQuickFirePrompt();
+    else if (state.mode === "context") state.currentPrompt = buildContextPrompt();
+    else if (state.mode === "vocab") state.currentPrompt = buildVocabPrompt();
     else state.currentPrompt = buildCasePrompt();
     renderStage();
   }
@@ -603,15 +937,32 @@
 
   function buildReceiptText() {
     const p = state.progress;
+    const mission = getActiveMission();
     const acc = p.totalAttempts > 0 ? Math.round((p.totalCorrect / p.totalAttempts) * 100) + "%" : "0%";
     const lines = [
       "=== CATHEDRAL LATIN I — PRACTICE PROGRESS RECEIPT ===",
       `Student: ${p.studentName || "(Name not entered)"}`,
       `Date/Time: ${new Date().toLocaleString()}`,
+    ];
+
+    if (mission) {
+      const doneGoals = mission.goals.filter((g) => getMissionGoalCount(mission.id, g.id) >= g.target).length;
+      const statusLabel = isMissionComplete(mission)
+        ? "MISSION COMPLETE ✓"
+        : `IN PROGRESS (${doneGoals}/${mission.goals.length} goals completed)`;
+      lines.push(`Active Mission: ${mission.title} [${mission.code}]`);
+      lines.push(`Mission Status: ${statusLabel}`);
+      mission.goals.forEach((g) => {
+        const cur = Math.min(getMissionGoalCount(mission.id, g.id), g.target);
+        lines.push(`  [${cur >= g.target ? "✓" : " "}] ${cur}/${g.target} ${g.label}`);
+      });
+    }
+
+    lines.push(
       `Charts Completed: ${p.chartsCompleted} | Forms/Items Checked: ${p.totalAttempts} | Accuracy: ${acc} (${p.totalCorrect}/${p.totalAttempts}) | Best Streak: ${p.bestStreak}`,
       "",
-      "Category Breakdown:",
-    ];
+      "Category Breakdown:"
+    );
     Object.entries(p.byCategory).forEach(([cat, s]) => {
       const cAcc = s.attempts > 0 ? Math.round((s.correct / s.attempts) * 100) + "%" : "—";
       lines.push(`- ${cat}: ${s.correct}/${s.attempts} (${cAcc})`);
@@ -625,7 +976,27 @@
 
   function openReportModal() {
     const p = state.progress;
+    const mission = getActiveMission();
     const acc = p.totalAttempts > 0 ? Math.round((p.totalCorrect / p.totalAttempts) * 100) + "%" : "—";
+
+    let missionHtml = "";
+    if (mission) {
+      const doneGoals = mission.goals.filter((g) => getMissionGoalCount(mission.id, g.id) >= g.target).length;
+      const complete = isMissionComplete(mission);
+      const goalItems = mission.goals
+        .map((g) => {
+          const cur = Math.min(getMissionGoalCount(mission.id, g.id), g.target);
+          const mark = cur >= g.target ? "✓" : "•";
+          return `<li><strong>[${mark}] ${cur}/${g.target}</strong> ${escHtml(g.label)}</li>`;
+        })
+        .join("");
+      missionHtml = `
+        <div style="background:${complete ? "#E6F4EA" : "#FAF4E1"}; border:1px solid ${complete ? "#2E7D32" : "#D4AF37"}; border-radius:8px; padding:8px 10px; margin:8px 0;">
+          <p style="margin:0 0 4px 0;"><strong>Active Mission:</strong> ${escHtml(mission.title)} [<code>${escHtml(mission.code)}</code>] — <strong>${complete ? "MISSION COMPLETE ✓" : `IN PROGRESS (${doneGoals}/${mission.goals.length})`}</strong></p>
+          <ul class="missed-list" style="margin-top:4px;">${goalItems}</ul>
+        </div>`;
+    }
+
     const catRows = Object.entries(p.byCategory)
       .map(([cat, s]) => {
         const cAcc = s.attempts > 0 ? Math.round((s.correct / s.attempts) * 100) + "%" : "—";
@@ -639,6 +1010,7 @@
     document.getElementById("receiptSummary").innerHTML = `
       <p style="margin:0 0 4px 0;"><strong>Student:</strong> ${escHtml(p.studentName || "(Enter your name in the top bar)")}</p>
       <p style="margin:0 0 4px 0;"><strong>Timestamp:</strong> ${escHtml(new Date().toLocaleString())}</p>
+      ${missionHtml}
       <p style="margin:0 0 8px 0;"><strong>Overall:</strong> ${p.totalCorrect} / ${p.totalAttempts} correct (<strong>${acc}</strong>) • <strong>Charts Completed:</strong> ${p.chartsCompleted} • <strong>Best Streak:</strong> ${p.bestStreak}</p>
       <p style="margin:0 0 4px 0;"><strong>By Category:</strong></p>
       <ul class="missed-list">${catRows}</ul>
@@ -648,6 +1020,23 @@
   }
 
   function init() {
+    const missionSelect = document.getElementById("missionSelect");
+    D.MISSIONS.forEach((m) => {
+      const opt = document.createElement("option");
+      opt.value = m.id;
+      opt.textContent = `${m.code} — ${m.title}`;
+      missionSelect.appendChild(opt);
+    });
+
+    // Apply URL query parameters if provided (?mission=t3-d1&name=Aubrey+Bolin)
+    const params = new URLSearchParams(window.location.search);
+    const urlName = params.get("name");
+    const urlMission = params.get("mission");
+    if (urlName && urlName.trim()) {
+      state.progress.studentName = urlName.trim();
+      saveProgress();
+    }
+
     const nameInput = document.getElementById("studentName");
     nameInput.value = state.progress.studentName || "";
     nameInput.addEventListener("input", () => {
@@ -662,12 +1051,31 @@
       saveProgress();
     });
 
+    missionSelect.addEventListener("change", () => {
+      activateMission(missionSelect.value, true);
+    });
+
+    const codeInput = document.getElementById("missionCodeInput");
+    document.getElementById("loadMissionBtn").addEventListener("click", () => {
+      const ok = activateMission(codeInput.value, true);
+      if (!ok && codeInput.value.trim()) {
+        showFeedback("bad", `Mission code <strong>${escHtml(codeInput.value)}</strong> not recognized. Use codes like <code>T1-D1</code> through <code>T4-D2</code>.`);
+      }
+    });
+    codeInput.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        document.getElementById("loadMissionBtn").click();
+      }
+    });
+
     document.querySelectorAll(".tab-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
         document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
         btn.classList.add("active");
         state.mode = btn.getAttribute("data-mode");
         renderFilters();
+        renderMissionBar();
         nextPrompt();
       });
     });
@@ -698,17 +1106,27 @@
     document.getElementById("resetStatsBtn").addEventListener("click", () => {
       const keepName = state.progress.studentName;
       const keepStrict = state.progress.strictMacrons;
+      const keepMission = state.progress.activeMissionId;
       state.progress = defaultProgress();
       state.progress.studentName = keepName;
       state.progress.strictMacrons = keepStrict;
+      state.progress.activeMissionId = keepMission;
       saveProgress();
       updateStatsBar();
+      renderMissionBar();
       openReportModal();
     });
 
     updateStatsBar();
-    renderFilters();
-    nextPrompt();
+    if (urlMission && D.getMissionById(urlMission)) {
+      activateMission(urlMission, true);
+    } else if (getActiveMission()) {
+      activateMission(state.progress.activeMissionId, true);
+    } else {
+      renderMissionBar();
+      renderFilters();
+      nextPrompt();
+    }
   }
 
   init();
