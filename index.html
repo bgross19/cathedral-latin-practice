@@ -12,8 +12,8 @@
     <header class="top-header">
       <div>
         <p class="brand-eyebrow">Cathedral High School • Latin I (LLPSI Capitula I–IX)</p>
-        <h1 class="brand-title">Lūdus Latīnus: Morphology &amp; Case Drill</h1>
-        <p class="brand-sub">Instant feedback on Declensions I–III, Present Verbs (Active, Passive, Imperative), and the Seven Cases.</p>
+        <h1 class="brand-title">Lūdus Latīnus: Morphology, Syntax &amp; Context Drill</h1>
+        <p class="brand-sub">Instant feedback on Declensions I–III, Present Verbs, the Seven Cases, Grammar in Context, and Core Vocab &amp; Clauses.</p>
       </div>
       <div class="stats-bar">
         <div class="name-wrap">
@@ -36,6 +36,27 @@
       </div>
     </header>
 
+    <!-- Targeted Review Mission Bar -->
+    <section class="mission-bar" id="missionBar" aria-label="Targeted Review Mission">
+      <div class="mission-top">
+        <div class="mission-title-group">
+          <span class="mission-badge" id="missionBadge">Free Practice</span>
+          <span class="mission-heading" id="missionHeading">Select your email Mission Code (e.g., T3-D1) or practice freely</span>
+        </div>
+        <div class="mission-controls">
+          <select id="missionSelect" class="mission-select" aria-label="Select Targeted Review Mission">
+            <option value="">Free Practice (All Modes)</option>
+          </select>
+          <div class="mission-code-wrap">
+            <input id="missionCodeInput" type="text" placeholder="Code (T1-D1)" maxlength="8" aria-label="Mission code" />
+            <button type="button" class="btn btn-sm" id="loadMissionBtn">Load</button>
+          </div>
+        </div>
+      </div>
+      <p class="mission-sub" id="missionSub"></p>
+      <div class="mission-checklist" id="missionChecklist"></div>
+    </section>
+
     <!-- Mode Tabs & Macron Tools -->
     <div class="controls-row">
       <div class="mode-tabs" role="tablist" aria-label="Practice Modes">
@@ -43,6 +64,8 @@
         <button type="button" class="tab-btn" data-mode="conjugation">Conjugation Charts</button>
         <button type="button" class="tab-btn" data-mode="quickfire">Quick-Fire Forms</button>
         <button type="button" class="tab-btn" data-mode="cases">The Seven Cases</button>
+        <button type="button" class="tab-btn" data-mode="context">Grammar in Context</button>
+        <button type="button" class="tab-btn" data-mode="vocab">Core Vocab &amp; Clauses</button>
       </div>
       <div class="macron-controls">
         <div class="macron-bar" aria-label="Insert macron">
@@ -69,7 +92,7 @@
     </main>
   </div>
 
-  <!-- Option 1: Progress Report / Receipt Modal -->
+  <!-- Progress Report / Receipt Modal -->
   <div class="modal-backdrop" id="reportModal" role="dialog" aria-modal="true" aria-labelledby="reportModalTitle">
     <div class="modal-card">
       <div class="modal-header">
